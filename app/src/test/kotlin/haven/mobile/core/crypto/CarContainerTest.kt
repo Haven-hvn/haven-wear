@@ -205,8 +205,29 @@ class CarContainerTest {
         assertTrue(error.message!!.contains("does not match"))
     }
 
+    /** Minimal dag-pb node linking full CIDv1 bytes, like CIDv1 UnixFS encoders emit. */
+    private fun dagPbNodeCidV1(childCids: List<ByteArray>): Pair<ByteArray, ByteArray> {
+        val out = mutableListOf<ByteArray>()
+        childCids.forEachIndexed { index, cid ->
+            val link = mutableListOf<Byte>()
+            link += 0x0A.toByte()
+            link.addAll(varint(cid.size.toLong()).toList())
+            link.addAll(cid.toList())
+            link += 0x18.toByte()
+            link.addAll(varint((100 + index).toLong()).toList())
+            val field = mutableListOf<Byte>()
+            field += 0x12.toByte()
+            field.addAll(varint(link.size.toLong()).toList())
+            field.addAll(link)
+            out += field.toByteArray()
+        }
+        val data = out.fold(ByteArray(0)) { acc, b -> acc + b }
+        val cid = byteArrayOf(0x01, 0x70, 0x12, 0x20) + sha256(data)
+        return cid to data
+    }
+
     @Test
-    fun `nested dag-pb node fails loud`() {
+    fun `unreferenced dag-pb node fails loud`() {
         val leaf = rawCid(0x22)
         val (rootCid, rootData) = dagPbRoot(listOf(leaf))
         val (otherCid, otherData) = dagPbRoot(listOf(rawCid(0x44)))
@@ -217,7 +238,62 @@ class CarContainerTest {
         val error = assertThrows(HavenError.PlaybackDecryptFailed::class.java) {
             runBlocking { flowOf(car).stripCarContainer().toList() }
         }
-        assertTrue(error.message!!.contains("Nested"))
+        assertTrue(error.message!!.contains("unreferenced"))
+    }
+
+    @Test
+    fun `multi-level dag-pb tree reassembles with bare multihash links`() = runBlocking {
+        val leafA = rawCid(0x21)
+        val leafB = rawCid(0x22)
+        val leafC = rawCid(0x23)
+        val (branch1Cid, branch1Data) = dagPbRoot(listOf(leafA, leafB))
+        val (branch2Cid, branch2Data) = dagPbRoot(listOf(leafC))
+        val (rootCid, rootData) = dagPbRoot(listOf(branch1Cid, branch2Cid))
+        val car = carHeaderFor(rootCid) +
+            carBlock(leafA, byteArrayOf(1, 2)) +
+            carBlock(leafB, byteArrayOf(3, 4)) +
+            carBlock(branch1Cid, branch1Data) +
+            carBlock(leafC, byteArrayOf(5, 6)) +
+            carBlock(branch2Cid, branch2Data) +
+            carBlock(rootCid, rootData)
+        val out = flowOf(car).stripCarContainer().toList()
+            .fold(ByteArray(0)) { acc, b -> acc + b }
+        assertArrayEquals(byteArrayOf(1, 2, 3, 4, 5, 6), out)
+    }
+
+    @Test
+    fun `multi-level dag-pb tree with CIDv1 links decrypts end to end`() = runBlocking {
+        val plaintext = ByteArray(600) { (it * 11).toByte() }
+        val ct = chunkedCiphertext(plaintext)
+        val p1 = ct.size / 3
+        val p2 = (ct.size * 2) / 3
+        val leafA = rawCid(0x31)
+        val leafB = rawCid(0x32)
+        val leafC = rawCid(0x33)
+        val (branch1Cid, branch1Data) = dagPbNodeCidV1(listOf(leafA, leafB))
+        val (branch2Cid, branch2Data) = dagPbNodeCidV1(listOf(leafC))
+        val (rootCid, rootData) = dagPbNodeCidV1(listOf(branch1Cid, branch2Cid))
+        val car = carHeaderFor(rootCid) +
+            carBlock(leafA, ct.copyOfRange(0, p1)) +
+            carBlock(leafB, ct.copyOfRange(p1, p2)) +
+            carBlock(branch1Cid, branch1Data) +
+            carBlock(leafC, ct.copyOfRange(p2, ct.size)) +
+            carBlock(branch2Cid, branch2Data) +
+            carBlock(rootCid, rootData)
+        val stripped = flowOf(car).stripCarContainer()
+        val decrypted = cipher.decryptStream(key, stripped, null).toList()
+            .fold(ByteArray(0)) { acc, b -> acc + b }
+        assertArrayEquals(plaintext, decrypted)
+    }
+
+    @Test
+    fun `tampered ciphertext in decryptStream throws PlaybackDecryptFailed`() {
+        val ct = chunkedCiphertext(ByteArray(128) { it.toByte() })
+        ct[ct.lastIndex] = (ct[ct.lastIndex].toInt() xor 0xFF).toByte()
+        val error = assertThrows(HavenError.PlaybackDecryptFailed::class.java) {
+            runBlocking { cipher.decryptStream(key, flowOf(ct), null).toList() }
+        }
+        assertTrue(error.message!!.contains("AEADBadTagException"))
     }
 
     @Test
@@ -340,5 +416,48 @@ class CarContainerTest {
         assertTrue(reports.any { (received, emitted) -> received < car.size && emitted > 0 })
         // Monotonic.
         assertTrue(reports.zipWithNext().all { (a, b) -> b.first >= a.first && b.second >= a.second })
+    }
+
+    private fun rootlessCarHeader(): ByteArray {
+        val header = byteArrayOf(0xA2.toByte(), 0x67.toByte()) +
+            "version".toByteArray(Charsets.US_ASCII) + byteArrayOf(0x01) +
+            byteArrayOf(0x65.toByte()) + "roots".toByteArray(Charsets.US_ASCII) +
+            byteArrayOf(0x80.toByte())
+        return varint(header.size.toLong()) + header
+    }
+
+    @Test
+    fun `rootless flat multi-block car infers root and reassembles`() = runBlocking {
+        val a = ByteArray(100) { 1 }
+        val b = ByteArray(120) { 2 }
+        val c = ByteArray(80) { 3 }
+        val cidA = byteArrayOf(0x01, 0x55, 0x12, 0x20) + sha256(a)
+        val cidB = byteArrayOf(0x01, 0x55, 0x12, 0x20) + sha256(b)
+        val cidC = byteArrayOf(0x01, 0x55, 0x12, 0x20) + sha256(c)
+        val (rootCid, rootData) = dagPbRoot(listOf(cidA, cidB, cidC))
+        val car = rootlessCarHeader() + frame(cidA, a) + frame(cidB, b) + frame(cidC, c) + frame(rootCid, rootData)
+        val out = flow { split(car, listOf(5, 19, 31, 64, 512)).forEach { emit(it) } }
+            .stripCarContainer().toList().fold(ByteArray(0)) { acc, bytes -> acc + bytes }
+        assertArrayEquals(a + b + c, out)
+    }
+
+    @Test
+    fun `rootless multi-level dag-pb tree infers root and reassembles`() = runBlocking {
+        val a = ByteArray(90) { 10 }
+        val b = ByteArray(110) { 20 }
+        val c = ByteArray(70) { 30 }
+        val cidA = byteArrayOf(0x01, 0x55, 0x12, 0x20) + sha256(a)
+        val cidB = byteArrayOf(0x01, 0x55, 0x12, 0x20) + sha256(b)
+        val cidC = byteArrayOf(0x01, 0x55, 0x12, 0x20) + sha256(c)
+        val (mid1Cid, mid1Data) = dagPbRoot(listOf(cidA, cidB))
+        val (mid2Cid, mid2Data) = dagPbRoot(listOf(cidC))
+        val (topCid, topData) = dagPbRoot(listOf(mid1Cid, mid2Cid))
+        val car = rootlessCarHeader() +
+            frame(cidA, a) + frame(cidB, b) + frame(mid1Cid, mid1Data) +
+            frame(cidC, c) + frame(mid2Cid, mid2Data) +
+            frame(topCid, topData)
+        val out = flow { split(car, listOf(7, 23, 64, 256)).forEach { emit(it) } }
+            .stripCarContainer().toList().fold(ByteArray(0)) { acc, bytes -> acc + bytes }
+        assertArrayEquals(a + b + c, out)
     }
 }
