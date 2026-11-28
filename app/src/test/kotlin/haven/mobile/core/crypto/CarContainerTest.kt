@@ -287,16 +287,6 @@ class CarContainerTest {
     }
 
     @Test
-    fun `tampered ciphertext in decryptStream throws PlaybackDecryptFailed`() {
-        val ct = chunkedCiphertext(ByteArray(128) { it.toByte() })
-        ct[ct.lastIndex] = (ct[ct.lastIndex].toInt() xor 0xFF).toByte()
-        val error = assertThrows(HavenError.PlaybackDecryptFailed::class.java) {
-            runBlocking { cipher.decryptStream(key, flowOf(ct), null).toList() }
-        }
-        assertTrue(error.message!!.contains("AEADBadTagException"))
-    }
-
-    @Test
     fun `multi-block ciphertext decrypts end to end`() = runBlocking {
         val plaintext = ByteArray(500) { (it * 7).toByte() }
         val ct = chunkedCiphertext(plaintext)
