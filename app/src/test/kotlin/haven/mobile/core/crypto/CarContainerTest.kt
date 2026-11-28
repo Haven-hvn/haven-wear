@@ -435,7 +435,7 @@ class CarContainerTest {
         val cidB = byteArrayOf(0x01, 0x55, 0x12, 0x20) + sha256(b)
         val cidC = byteArrayOf(0x01, 0x55, 0x12, 0x20) + sha256(c)
         val (rootCid, rootData) = dagPbRoot(listOf(cidA, cidB, cidC))
-        val car = rootlessCarHeader() + frame(cidA, a) + frame(cidB, b) + frame(cidC, c) + frame(rootCid, rootData)
+        val car = rootlessCarHeader() + carBlock(cidA, a) + carBlock(cidB, b) + carBlock(cidC, c) + carBlock(rootCid, rootData)
         val out = flow { split(car, listOf(5, 19, 31, 64, 512)).forEach { emit(it) } }
             .stripCarContainer().toList().fold(ByteArray(0)) { acc, bytes -> acc + bytes }
         assertArrayEquals(a + b + c, out)
@@ -453,9 +453,9 @@ class CarContainerTest {
         val (mid2Cid, mid2Data) = dagPbRoot(listOf(cidC))
         val (topCid, topData) = dagPbRoot(listOf(mid1Cid, mid2Cid))
         val car = rootlessCarHeader() +
-            frame(cidA, a) + frame(cidB, b) + frame(mid1Cid, mid1Data) +
-            frame(cidC, c) + frame(mid2Cid, mid2Data) +
-            frame(topCid, topData)
+            carBlock(cidA, a) + carBlock(cidB, b) + carBlock(mid1Cid, mid1Data) +
+            carBlock(cidC, c) + carBlock(mid2Cid, mid2Data) +
+            carBlock(topCid, topData)
         val out = flow { split(car, listOf(7, 23, 64, 256)).forEach { emit(it) } }
             .stripCarContainer().toList().fold(ByteArray(0)) { acc, bytes -> acc + bytes }
         assertArrayEquals(a + b + c, out)
