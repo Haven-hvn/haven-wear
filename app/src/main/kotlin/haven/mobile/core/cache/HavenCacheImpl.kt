@@ -6,6 +6,7 @@ import cloud.filecoin.foc.cache.Config
 import cloud.filecoin.foc.cache.PieceTransform
 import cloud.filecoin.foc.cache.FocCache
 import cloud.filecoin.foc.cache.PieceRef
+import cloud.filecoin.foc.cache.PieceVerificationMode
 import cloud.filecoin.foc.cache.SpaceInfo
 import dagger.hilt.android.qualifiers.ApplicationContext
 import haven.mobile.core.domain.error.HavenError
@@ -32,11 +33,11 @@ import javax.inject.Singleton
  *  2. apply the user's quota and TTL, rebuilding the cache when either changes;
  *  3. translate foc failures into the app's [HavenError] taxonomy.
  *
- * **Content integrity is not checked here.** An earlier revision ran a "PieceCID verifier" over every
- * returned buffer, which was both misplaced and misleading: foc already proves possession and
- * integrity through PDP against the storage providers, and the local check that shipped only inspected
- * the CID's string prefix — it would have passed any corrupt buffer whose CID merely started with
- * `baga`. Verification belongs at the layer that holds the proofs, so it stays in foc.
+ * **Content integrity is foc's job, per ref.** The catalog is mixed: gated records carry
+ * PieceCIDv2 (`bafkzcib…`) while clear records are IPFS-only (`bafkre…`). foc-cache 0.5.1's
+ * `verificationMode` is `WHEN_PIECE_CID_V2` below, so v2 pieces are FRC-0069-verified while
+ * IPFS-only refs retrieve without a commitment check (HTTP/range/length checks still apply).
+ * Nothing verifies in this layer itself.
  */
 // haven-wear: foc is the watch's music library. Gated tracks are stored decrypted (a PieceTransform
 // on first fetch), open tracks as retrieved. It lives in filesDir so the OS never purges music, and
@@ -93,10 +94,16 @@ class HavenCacheImpl @Inject constructor(
                     chunkSize = defaults.chunkSize,
                     maxParallelFetches = defaults.maxParallelFetches,
                     hedgeDelay = Duration.ofMillis(defaults.hedgeDelayMillis),
+                    // See class KDoc: mixed v2/IPFS catalog, verified per ref.
+                    verificationMode = PieceVerificationMode.WHEN_PIECE_CID_V2,
                 ),
             )
+            // foc-cache 0.5.0 registers a ConnectivityManager callback at construction
+            // (autoMonitorConnectivity), so a replaced instance must be closed, not dropped.
+            val previous = focCache
             focCache = created
             key = desired
+            if (previous !== created) runCatching { previous?.close() }
             return created
         }
     }
@@ -155,6 +162,7 @@ class HavenCacheImpl @Inject constructor(
                 runCatching {
                     File(context.filesDir, "foc/$walletAddress").deleteRecursively()
                     if (key?.walletAddress == walletAddress) {
+                        runCatching { focCache?.close() }
                         focCache = null
                         key = null
                     }
