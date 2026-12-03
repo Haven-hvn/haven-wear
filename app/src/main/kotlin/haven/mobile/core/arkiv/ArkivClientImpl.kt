@@ -76,7 +76,7 @@ class ArkivClientImpl @Inject constructor(
      * rejected ("a hex literal must carry its type"), double-quoted strings are a parse error
      * (single quotes only), and the combinators are `AND`/`OR`, not `&&`/`||`.
      */
-    private fun arkivQuery(query: String, limit: Int, cursor: String?): JSONObject {
+    private fun arkivQuery(query: String, limit: Int, cursor: String?, atBlock: Long? = null): JSONObject {
         val options = JSONObject()
             .put("select", JSONObject()
                 .put("key", true)
@@ -92,6 +92,7 @@ class ArkivClientImpl @Inject constructor(
                 .put("attributes", true))
             .put("limit", "0x" + limit.toString(16))
             .apply { cursor?.let { put("cursor", it) } }
+            .apply { atBlock?.let { put("atBlock", "0x" + it.toString(16)) } }
         val body = JSONObject()
             .put("jsonrpc", "2.0")
             .put("id", 1)
@@ -266,8 +267,9 @@ class ArkivClientImpl @Inject constructor(
         query: String,
         pageSize: Int,
         cursor: String?,
+        atBlock: Long? = null,
     ): Triple<List<JSONObject>, String?, Long?> {
-        val result = arkivQuery(query, pageSize, cursor)
+        val result = arkivQuery(query, pageSize, cursor, atBlock)
         val data = result.optJSONArray("data") ?: JSONArray()
         val items = List(data.length()) { idx -> normalizeRpcEntity(data.getJSONObject(idx)) }
         return Triple(items, nextCursorOrNull(result, items.size, pageSize), headBlockOrNull(result))
@@ -369,14 +371,15 @@ class ArkivClientImpl @Inject constructor(
         owner: String,
         pageSize: Int,
         cursor: String?,
+        atBlock: Long?,
     ): Result<ArkivPage<MediaItem>> {
         notConfigured<ArkivPage<MediaItem>>()?.let { return it }
         return withContext(Dispatchers.IO) {
             try {
                 // Same `$owner` lookup the SDK emits for `ownedBy` (lowercase verifies OK on-chain).
-                val (items, nextCursor, _) = queryPage("\$owner = addr(${owner.lowercase()})", pageSize, cursor)
+                val (items, nextCursor, head) = queryPage("\$owner = addr(${owner.lowercase()})", pageSize, cursor, atBlock)
                 val mapped = resolveCreatedAt(items.map { it.toMediaItem() })
-                Result.success(ArkivPage(items = mapped, nextCursor = nextCursor))
+                Result.success(ArkivPage(items = mapped, nextCursor = nextCursor, headBlock = head))
             } catch (e: HavenError) {
                 Result.failure(e)
             } catch (e: Exception) {
@@ -389,6 +392,7 @@ class ArkivClientImpl @Inject constructor(
         gate: TokenGate,
         pageSize: Int,
         cursor: String?,
+        atBlock: Long?,
     ): Result<ArkivPage<MediaItem>> {
         notConfigured<ArkivPage<MediaItem>>()?.let { return it }
         return withContext(Dispatchers.IO) {
@@ -401,9 +405,9 @@ class ArkivClientImpl @Inject constructor(
                         HavenError.Internal("Unknown gate chain: ${gate.chain}"),
                     )
                 val query = "${eqStr("gate_token", gate.tokenAddress)} AND ${eqNum("gate_chain", chainId)}"
-                val (items, nextCursor, _) = queryPage(query, pageSize, cursor)
+                val (items, nextCursor, head) = queryPage(query, pageSize, cursor, atBlock)
                 val mapped = resolveCreatedAt(items.map { it.toMediaItem() })
-                Result.success(ArkivPage(items = mapped, nextCursor = nextCursor))
+                Result.success(ArkivPage(items = mapped, nextCursor = nextCursor, headBlock = head))
             } catch (e: HavenError) {
                 Result.failure(e)
             } catch (e: Exception) {
@@ -424,9 +428,11 @@ class ArkivClientImpl @Inject constructor(
                 // against the query head, so expired rows contribute no gate.
                 val gates = mutableListOf<TokenGate>()
                 var cursor: String? = null
+                var atBlock: Long? = null
                 var pages = 0
                 do {
-                    val (items, next, head) = queryPage(HAVEN_GROUPS_QUERY, SCAN_PAGE_SIZE, cursor)
+                    val (items, next, head) = queryPage(HAVEN_GROUPS_QUERY, SCAN_PAGE_SIZE, cursor, atBlock)
+                    if (atBlock == null) atBlock = head
                     for (item in items) {
                         val media = runCatching { item.toMediaItem() }.getOrNull() ?: continue
                         if (isExpired(media.expiresAtBlock, head)) continue
@@ -538,9 +544,11 @@ class ArkivClientImpl @Inject constructor(
                 // `discoverGates`) instead of taking one capped list like the dapp's `limit(24)`.
                 val parts = mutableListOf<JSONObject>()
                 var cursor: String? = null
+                var atBlock: Long? = null
                 var pages = 0
                 do {
-                    val (items, next, _) = queryPage(DRIP_PARTS_QUERY, SCAN_PAGE_SIZE, cursor)
+                    val (items, next, head) = queryPage(DRIP_PARTS_QUERY, SCAN_PAGE_SIZE, cursor, atBlock)
+                    if (atBlock == null) atBlock = head
                     parts += items.filter { it.optString("grp", null) == DRIP_PART_GROUP }
                     cursor = next
                     pages++

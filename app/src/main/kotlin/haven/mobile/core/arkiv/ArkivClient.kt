@@ -17,6 +17,7 @@ interface ArkivClient {
         owner: String,
         pageSize: Int = 20,
         cursor: String? = null,
+        atBlock: Long? = null,
     ): Result<ArkivPage<MediaItem>>
 
     /** Items **gated by** [gate], whoever published them. */
@@ -24,6 +25,7 @@ interface ArkivClient {
         gate: TokenGate,
         pageSize: Int = 20,
         cursor: String? = null,
+        atBlock: Long? = null,
     ): Result<ArkivPage<MediaItem>>
 
     /**
