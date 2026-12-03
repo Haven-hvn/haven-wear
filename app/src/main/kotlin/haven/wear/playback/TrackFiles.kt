@@ -53,7 +53,14 @@ class TrackFiles @Inject constructor(
     /** The playable file for [item], fetching and (for gated tracks) decrypting it first if needed. */
     suspend fun file(item: MediaItem): File = withContext(Dispatchers.IO) {
         val piece = item.pieceRef ?: throw HavenError.CacheMiss("This track has no stored content.")
-        val transform = if (item.isEncrypted) decryptOnce(item) else null
+        val transform = if (item.isEncrypted && !cache.exists(piece.pieceCid)) {
+            // Acquire and verify the decryption key BEFORE downloading the piece so an
+            // unauthorized or unavailable gate fails fast without wasting watch bandwidth.
+            val key = havenAol.decrypt(item, wallet).getOrThrow()
+            decryptOnce(key)
+        } else {
+            null
+        }
         val file = cache.file(piece, transform).getOrThrow()
         if (!artFile(piece.pieceCid).isFile) saveCover(item, file)
         file
@@ -82,8 +89,7 @@ class TrackFiles @Inject constructor(
      * isn't on the watch yet, so the canister is asked for a key at most once per piece. A wrong key
      * or a refused unlock throws, and foc stores nothing.
      */
-    private fun decryptOnce(item: MediaItem) = PieceTransform { _, input, output ->
-        val key = havenAol.decrypt(item, wallet).getOrThrow()
+    private fun decryptOnce(key: ByteArray) = PieceTransform { _, input, output ->
         val ciphertext = flow {
             val buf = ByteArray(CHUNK)
             while (true) {

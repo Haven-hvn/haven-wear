@@ -38,9 +38,9 @@ jobs:
         run: |
           cat > local.properties <<'EOF'
           sdk.dir=/usr/local/lib/android/sdk
-          haven.aol.canisterId=gny6k-fqaaa-aaaab-ag3ra-cai
+          haven.aol.canisterId=3gzy3-kaaaa-aaaan-q6y6q-cai
           haven.aol.icHost=https://ic0.app
-          arkiv.endpointUrl=https://rpc.tiramisu.db-chain.testnet.arkiv.network
+          arkiv.endpointUrl=https://rpc.rabdi.db-chain.testnet.arkiv.network
           EOF
           cat local.properties
 

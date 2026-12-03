@@ -29,6 +29,6 @@ object ArkivConfigModule {
     @Singleton
     fun provideArkivConfig(): ArkivConfig = ArkivConfig(
         endpointUrl = haven.wear.BuildConfig.ARKIV_ENDPOINT_URL
-            .ifBlank { "https://rpc.tiramisu.db-chain.testnet.arkiv.network" },
+            .ifBlank { "https://rpc.rabdi.db-chain.testnet.arkiv.network" },
     )
 }

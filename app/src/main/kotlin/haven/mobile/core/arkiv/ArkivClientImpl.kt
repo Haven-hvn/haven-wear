@@ -76,7 +76,17 @@ class ArkivClientImpl @Inject constructor(
      * rejected ("a hex literal must carry its type"), double-quoted strings are a parse error
      * (single quotes only), and the combinators are `AND`/`OR`, not `&&`/`||`.
      */
-    private fun arkivQuery(query: String, limit: Int, cursor: String?, atBlock: Long? = null): JSONObject {
+    private fun arkivQuery(
+        query: String,
+        limit: Int,
+        cursor: String?,
+        atBlock: Long? = null,
+        offset: Int? = null,
+    ): JSONObject {
+        val parsedOffset = parseOffsetToken(cursor)
+        val effectiveOffset = offset ?: parsedOffset
+        val effectiveCursor = if (parsedOffset != null || offset != null) null else cursor
+        val effectiveAtBlock = if (effectiveOffset != null) null else atBlock
         val options = JSONObject()
             .put("select", JSONObject()
                 .put("key", true)
@@ -91,8 +101,9 @@ class ArkivClientImpl @Inject constructor(
                 .put("attributeSchema", false)
                 .put("attributes", true))
             .put("limit", "0x" + limit.toString(16))
-            .apply { cursor?.let { put("cursor", it) } }
-            .apply { atBlock?.let { put("atBlock", "0x" + it.toString(16)) } }
+            .apply { effectiveOffset?.takeIf { it > 0 }?.let { put("offset", "0x" + it.toString(16)) } }
+            .apply { effectiveCursor?.let { put("cursor", it) } }
+            .apply { effectiveAtBlock?.let { put("atBlock", "0x" + it.toString(16)) } }
         val body = JSONObject()
             .put("jsonrpc", "2.0")
             .put("id", 1)
@@ -262,17 +273,36 @@ class ArkivClientImpl @Inject constructor(
         }
     }
 
-    /** One page of normalized entities plus the next cursor (null when iteration ends). */
+    private fun parseOffsetToken(token: String?): Int? =
+        token?.takeIf { it.startsWith(OFFSET_TOKEN_PREFIX) }
+            ?.removePrefix(OFFSET_TOKEN_PREFIX)
+            ?.toIntOrNull()
+            ?.takeIf { it >= 0 }
+
+    /** One page of normalized entities plus the next offset/cursor token (null when iteration ends). */
     private fun queryPage(
         query: String,
         pageSize: Int,
         cursor: String?,
         atBlock: Long? = null,
     ): Triple<List<JSONObject>, String?, Long?> {
-        val result = arkivQuery(query, pageSize, cursor, atBlock)
+        val currentOffset = parseOffsetToken(cursor)
+        val useOffset = cursor == null || currentOffset != null
+        val result = arkivQuery(
+            query = query,
+            limit = pageSize,
+            cursor = if (useOffset) null else cursor,
+            atBlock = if (useOffset) null else atBlock,
+            offset = if (useOffset) (currentOffset ?: 0) else null,
+        )
         val data = result.optJSONArray("data") ?: JSONArray()
         val items = List(data.length()) { idx -> normalizeRpcEntity(data.getJSONObject(idx)) }
-        return Triple(items, nextCursorOrNull(result, items.size, pageSize), headBlockOrNull(result))
+        val next = if (useOffset) {
+            if (items.size >= pageSize) "$OFFSET_TOKEN_PREFIX${(currentOffset ?: 0) + items.size}" else null
+        } else {
+            nextCursorOrNull(result, items.size, pageSize)
+        }
+        return Triple(items, next, headBlockOrNull(result))
     }
 
     /**
@@ -486,7 +516,8 @@ class ArkivClientImpl @Inject constructor(
             "payloadJson", "createdAtBlock", "expiresAtBlock",
         )
         /** Entities per scan page; discovery pages the listing, it never loads the archive. */
-        const val SCAN_PAGE_SIZE = 50
+        const val SCAN_PAGE_SIZE = 100
+        const val OFFSET_TOKEN_PREFIX = "offset:"
         /**
          * Runaway guard only (200 × 50 = 10k rows). The previous cap of 10 pages
          * silently hid gates recorded past the newest ~500 entities, so a holder's

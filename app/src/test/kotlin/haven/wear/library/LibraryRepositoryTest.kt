@@ -90,7 +90,7 @@ class LibraryRepositoryTest {
         override suspend fun precheck(item: MediaItem): HavenError? =
             if (item.id == "premiere") HavenError.MarketCapNotReached(BigInteger.valueOf(5), BigInteger.valueOf(2)) else null
         override suspend fun decryptAll(items: List<MediaItem>, session: WalletSession, onProgress: suspend (Int, Int) -> Unit) = emptyList<Result<ByteArray>>()
-        override val canisterId = "gny6k-fqaaa-aaaab-ag3ra-cai"
+        override val canisterId = "3gzy3-kaaaa-aaaan-q6y6q-cai"
         override suspend fun verificationKey() = Result.failure<ByteArray>(IllegalStateException())
         override suspend fun attestationPublicKey() = Result.failure<ByteArray>(IllegalStateException())
         override suspend fun clearFor(walletAddress: String) = Unit

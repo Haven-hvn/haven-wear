@@ -123,6 +123,7 @@ dependencies {
 
     implementation(libs.ic.agent)
     implementation(libs.ic.kotlin)
+    implementation(libs.ic.crypto.fee)
     implementation(libs.foc.cache)
 
     // BIP-39/32 and EIP-712 hashing + secp256k1 signing. The KZG (blob tx) native library and

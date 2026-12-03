@@ -8,9 +8,9 @@ A standalone Wear OS music player for Haven-AOL gated audio. No phone, no accoun
 
 ```sh
 # local.properties (optional; every key has a public default)
-haven.aol.canisterId=gny6k-fqaaa-aaaab-ag3ra-cai
+haven.aol.canisterId=3gzy3-kaaaa-aaaan-q6y6q-cai
 haven.aol.icHost=https://ic0.app
-arkiv.endpointUrl=https://rpc.tiramisu.db-chain.testnet.arkiv.network
+arkiv.endpointUrl=https://rpc.rabdi.db-chain.testnet.arkiv.network
 evm.rpc.base=https://base-rpc.publicnode.com   # also .ethereum .arbitrum .optimism .sepolia
 ```
 
