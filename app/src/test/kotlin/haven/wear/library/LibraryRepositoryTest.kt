@@ -67,8 +67,8 @@ class LibraryRepositoryTest {
             dripGate.gateKeyOrNull() to listOf(media("premiere", dripGate, sealed = dripSeal)),
         )
         private fun <T> maybe(value: T): Result<T> = if (reachable) Result.success(value) else Result.failure(HavenError.NetworkError("down"))
-        override suspend fun listMediaForOwner(owner: String, pageSize: Int, cursor: String?) = maybe(ArkivPage(listOf(media("mine", null)), null))
-        override suspend fun listMediaForCommunity(gate: TokenGate, pageSize: Int, cursor: String?) = maybe(ArkivPage(byGate[gate.gateKeyOrNull()].orEmpty(), null))
+        override suspend fun listMediaForOwner(owner: String, pageSize: Int, cursor: String?, atBlock: Long?) = maybe(ArkivPage(listOf(media("mine", null)), null))
+        override suspend fun listMediaForCommunity(gate: TokenGate, pageSize: Int, cursor: String?, atBlock: Long?) = maybe(ArkivPage(byGate[gate.gateKeyOrNull()].orEmpty(), null))
         override suspend fun discoverGates(chains: Set<HavenChain>) = maybe(listOf(held, notHeld, dripGate))
         override suspend fun discoverUserCommunities(address: String) = maybe(emptyList<Community>())
         override suspend fun listLaunches() = maybe(emptyList<LaunchStage>())
