@@ -89,23 +89,8 @@ class CarContainerTest {
     }
 
     private fun chunkedCiphertext(plaintext: ByteArray): ByteArray {
-        val baseIv = ByteArray(12) { it.toByte() }
-        val out = mutableListOf<Byte>()
-        out.addAll(baseIv.toList())
-        var index = 0
-        plaintext.toList().chunked(64).forEach { piece ->
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            val iv = baseIv.copyOf()
-            val counter = ByteBuffer.allocate(8).order(ByteOrder.BIG_ENDIAN).putLong(index.toLong()).array()
-            for (i in 0 until 8) iv[i + 4] = (iv[i + 4].toInt() xor counter[i].toInt()).toByte()
-            cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, iv))
-            val ct = cipher.doFinal(piece.toByteArray())
-            val header = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putInt(index).putInt(ct.size).array()
-            out.addAll(header.toList())
-            out.addAll(ct.toList())
-            index++
-        }
-        return out.toByteArray()
+        val cek = ByteArray(32) { (it + 0x40).toByte() }
+        return FeeDecryptionTest.buildFeeScheme2Blob(kek = key, cek = cek, plaintext = plaintext, chunkSize = 4096)
     }
 
     private fun split(bytes: ByteArray, sizes: List<Int>): List<ByteArray> {
@@ -284,6 +269,16 @@ class CarContainerTest {
         val decrypted = cipher.decryptStream(key, stripped, null).toList()
             .fold(ByteArray(0)) { acc, b -> acc + b }
         assertArrayEquals(plaintext, decrypted)
+    }
+
+    @Test
+    fun `tampered ciphertext in decryptStream throws PlaybackDecryptFailed`() {
+        val ct = chunkedCiphertext(ByteArray(128) { it.toByte() })
+        ct[ct.lastIndex] = (ct[ct.lastIndex].toInt() xor 0xFF).toByte()
+        val error = assertThrows(HavenError.PlaybackDecryptFailed::class.java) {
+            runBlocking { cipher.decryptStream(key, flowOf(ct), null).toList() }
+        }
+        assertTrue(error.message!!.contains("AEADBadTagException"))
     }
 
     @Test

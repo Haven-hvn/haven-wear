@@ -88,12 +88,13 @@ class FeeDecryptionTest {
 
     // ---- minimal FRC-0120 Scheme 2 encoder for tests ----
 
-    private fun buildFeeScheme2Blob(
-        kek: ByteArray,
-        cek: ByteArray,
-        plaintext: ByteArray,
-        chunkSize: Int,
-    ): ByteArray {
+    companion object {
+        internal fun buildFeeScheme2Blob(
+            kek: ByteArray,
+            cek: ByteArray,
+            plaintext: ByteArray,
+            chunkSize: Int = 4096,
+        ): ByteArray {
         val baseNonce = byteArrayOf(0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07)
         val protectedMap = CborValue.CborMap(
             linkedMapOf(
@@ -191,5 +192,6 @@ class FeeDecryptionTest {
         System.arraycopy(a, 0, out, 0, 8)
         for (i in 0 until n) System.arraycopy(b[i], 0, out, 8 + i * 8, 8)
         return out
+    }
     }
 }
