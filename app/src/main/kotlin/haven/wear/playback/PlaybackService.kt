@@ -83,6 +83,7 @@ class PlaybackService : MediaSessionService() {
             release()
         }
         session = null
+        files.closeSessions()
         super.onDestroy()
     }
 

@@ -3,11 +3,13 @@ package haven.mobile.core.cache
 import android.content.Context
 import cloud.filecoin.foc.cache.AutoQuota
 import cloud.filecoin.foc.cache.Config
+import cloud.filecoin.foc.cache.FocChain
 import cloud.filecoin.foc.cache.PieceTransform
 import cloud.filecoin.foc.cache.FocCache
 import cloud.filecoin.foc.cache.PieceRef
 import cloud.filecoin.foc.cache.PieceVerificationMode
 import cloud.filecoin.foc.cache.SpaceInfo
+import timber.log.Timber
 import dagger.hilt.android.qualifiers.ApplicationContext
 import haven.mobile.core.domain.error.HavenError
 import haven.mobile.core.wallet.WalletSession
@@ -94,6 +96,9 @@ class HavenCacheImpl @Inject constructor(
                     chunkSize = defaults.chunkSize,
                     maxParallelFetches = defaults.maxParallelFetches,
                     hedgeDelay = Duration.ofMillis(defaults.hedgeDelayMillis),
+                    probeConcurrency = 64,
+                    probeTimeout = Duration.ofSeconds(5),
+                    registryCacheTtl = Duration.ofDays(365_000),
                     // See class KDoc: mixed v2/IPFS catalog, verified per ref.
                     verificationMode = PieceVerificationMode.WHEN_PIECE_CID_V2,
                 ),
@@ -108,6 +113,13 @@ class HavenCacheImpl @Inject constructor(
         }
     }
 
+    override suspend fun warmupProviders(chains: List<FocChain>) = withContext(Dispatchers.IO) {
+        if (walletSession.address.value == null) return@withContext
+        runCatching { requireFocCache().warmupProviders(chains) }
+            .onFailure { Timber.w(it, "foc registry warmup failed — first miss pays for the read") }
+        Unit
+    }
+
     override suspend fun get(ref: PieceRef): Result<ByteArray> = withContext(Dispatchers.IO) {
         runCatching { requireFocCache().get(ref) }
             .recoverToHavenError("Fetch failed for ${ref.pieceCid}")
@@ -117,11 +129,27 @@ class HavenCacheImpl @Inject constructor(
         requireFocCache().stream(ref).collect { chunk -> emit(chunk) }
     }.flowOn(Dispatchers.IO)
 
+    override fun streamLive(ref: PieceRef): Flow<ByteArray> = flow {
+        requireFocCache().streamLive(ref).collect { chunk -> emit(chunk) }
+    }.flowOn(Dispatchers.IO)
+
     override suspend fun file(ref: PieceRef, transform: PieceTransform?): Result<File> =
         withContext(Dispatchers.IO) {
             runCatching { requireFocCache().file(ref, transform) }
                 .recoverToHavenError("Fetch failed for ${ref.pieceCid}")
         }
+
+    override suspend fun openSeekablePiece(ref: PieceRef): PieceByteSource? =
+        withContext(Dispatchers.IO) {
+            if (runCatching { requireFocCache().exists(ref.pieceCid) }.getOrDefault(false)) {
+                return@withContext null
+            }
+            SeekablePieceSource(requireFocCache().openSeekable(ref))
+        }
+
+    override suspend fun isAvailable(ref: PieceRef): Boolean = withContext(Dispatchers.IO) {
+        runCatching { requireFocCache().isAvailable(ref) }.getOrDefault(false)
+    }
 
     override suspend fun exists(pieceCid: String): Boolean = withContext(Dispatchers.IO) {
         runCatching { requireFocCache().exists(pieceCid) }.getOrDefault(false)
